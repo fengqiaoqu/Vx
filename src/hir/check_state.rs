@@ -765,6 +765,9 @@ pub struct MonoState {
     /// The closures whose body changes a value that they capture, by their `Closure_N` struct
     /// name, each with one such value.
     pub closures_that_change_captures: HashMap<Symbol, Symbol>,
+    /// The closures whose body assigns a captured place, by their `Closure_N` struct name.
+    /// A call of the closure assigns those places, as the body would.
+    pub closures_that_assign_captures: HashMap<Symbol, Vec<String>>,
     /// Nesting depth of each open closure literal, innermost last.
     pub closure_depths: Vec<usize>,
     /// Variables each open closure literal captured, innermost last.

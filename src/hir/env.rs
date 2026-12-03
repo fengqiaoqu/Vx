@@ -808,6 +808,11 @@ pub struct TypeChecker<'a> {
     /// The variables the current function changes: assigns, borrows `&mut`, or calls a
     /// `&mut self` method on.
     pub(crate) changed_vars: std::collections::HashSet<String>,
+    /// Places assigned in the current function, as [`Self::field_place`] writes them. A call
+    /// uses its receiver after its arguments run, so an argument that assigns the receiver
+    /// or a value that holds it is an error. The marks are recorded when the assignment is
+    /// checked, and when a closure that assigns a capture is called.
+    pub(crate) assigned_places: std::collections::HashSet<String>,
     /// One frame for each call being checked: the variables that the call can change. Their
     /// prover facts end after the call, because its `requires` is proved before it runs.
     /// `true` marks a variable whose pointer value stays: only the memory behind it changes.
@@ -960,6 +965,7 @@ impl<'a> TypeChecker<'a> {
             literal_typed_lets: std::collections::HashMap::new(),
             string_literal_lets: std::collections::HashMap::new(),
             changed_vars: std::collections::HashSet::new(),
+            assigned_places: std::collections::HashSet::new(),
             fact_change_frames: Vec::new(),
             old_values: Vec::new(),
             exit_values: Vec::new(),
@@ -2335,6 +2341,7 @@ impl<'a> TypeChecker<'a> {
         let prev_literal_typed_lets = std::mem::take(&mut self.literal_typed_lets);
         let prev_string_literal_lets = std::mem::take(&mut self.string_literal_lets);
         let prev_changed_vars = std::mem::take(&mut self.changed_vars);
+        let prev_assigned_places = std::mem::take(&mut self.assigned_places);
         // The same for `unsafe`: a generic body is checked at the call that needs it, which may
         // be inside the caller's `unsafe` block, but the body is not inside that block.
         let prev_in_unsafe = std::mem::take(&mut self.in_unsafe_block);
@@ -2659,6 +2666,7 @@ impl<'a> TypeChecker<'a> {
         self.literal_typed_lets = prev_literal_typed_lets;
         self.string_literal_lets = prev_string_literal_lets;
         self.changed_vars = prev_changed_vars;
+        self.assigned_places = prev_assigned_places;
         self.tasks.exit_function(prev_tasks);
         self.in_unsafe_block = prev_in_unsafe;
         self.in_unsafe_fn = prev_in_unsafe_fn;

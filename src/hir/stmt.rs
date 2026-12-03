@@ -2610,6 +2610,7 @@ impl<'a> TypeChecker<'a> {
         let joined = self.tasks_joined_in(rhs);
         self.check_assign_while_borrowed(lhs, &joined);
         self.record_change(lhs);
+        self.record_assignment(lhs);
         if let Some(root) = self.read_only_root(lhs) {
             self.report_read_only(&root, "it cannot be assigned", &lhs.span());
         }

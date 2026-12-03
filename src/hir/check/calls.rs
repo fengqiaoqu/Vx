@@ -137,6 +137,7 @@ impl<'a> TypeChecker<'a> {
 
         if let Type::Struct(struct_name, _) = callee_ty {
             if struct_name.starts_with("Closure_") {
+                self.note_assignments_from_a_called_closure(&struct_name);
                 if shared && !self.speculating {
                     self.refuse_a_closure_call_through_a_shared_reference(&struct_name, &call_span);
                 }
@@ -1399,6 +1400,7 @@ impl<'a> TypeChecker<'a> {
                     self.lookup(&resolved_name).cloned()
                 {
                     if struct_name.starts_with("Closure_") {
+                        self.note_assignments_from_a_called_closure(&struct_name);
                         // A call uses up a closure that runs once.
                         let once = self.mono.closures_that_run_once.get(&struct_name).cloned();
                         if let (Some(moved), false) = (once, self.speculating) {
@@ -4411,6 +4413,7 @@ impl<'a> TypeChecker<'a> {
                 }
                 let errors_before_args = self.errors.inner.len();
                 let moved_before_args = self.moved_marks_before_arguments(receiver_place.as_ref());
+                let assigned_before_args = self.assigned_places_before_arguments();
                 let receiver = match &base_ty {
                     Type::Borrow { inner, .. } => &**inner,
                     ty => ty,
@@ -4441,6 +4444,12 @@ impl<'a> TypeChecker<'a> {
                 self.refuse_a_move_of_the_receiver(
                     receiver_place.as_ref(),
                     moved_before_args,
+                    errors_before_args,
+                    false,
+                );
+                self.refuse_an_assignment_of_the_receiver(
+                    receiver_place.as_ref(),
+                    assigned_before_args,
                     errors_before_args,
                     false,
                 );

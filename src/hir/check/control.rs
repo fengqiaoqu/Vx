@@ -2004,6 +2004,8 @@ impl<'a> TypeChecker<'a> {
                 self.mono.closure_capture_uses.push(Vec::new());
                 // What the body changes decides which captures the closure borrows `&mut`.
                 let changed_outside = std::mem::take(&mut self.changed_vars);
+                // Assignments in the body run when the closure is called, not where it is written.
+                let assigned_outside = std::mem::take(&mut self.assigned_places);
 
                 let old_ret = self.current_return_type.take();
                 // `|x| -> T { .. }` returns `T`. Otherwise the first `return` gives the type.
@@ -2096,6 +2098,8 @@ impl<'a> TypeChecker<'a> {
                 self.mono.closure_depths.pop();
                 let changed_in_body = std::mem::replace(&mut self.changed_vars, changed_outside);
                 self.changed_vars.extend(changed_in_body.iter().cloned());
+                let assigned_in_body =
+                    std::mem::replace(&mut self.assigned_places, assigned_outside);
 
                 let mut captured_vars: Vec<(crate::symbol::Symbol, Type)> =
                     captured_vars_map.into_iter().collect();
@@ -2149,6 +2153,20 @@ impl<'a> TypeChecker<'a> {
                     self.mono
                         .closures_that_change_captures
                         .insert(struct_name.clone().into(), changed.clone());
+                }
+                if !self.speculating {
+                    let assigned: Vec<String> = assigned_in_body
+                        .into_iter()
+                        .filter(|place| {
+                            let root = place.split('.').next().unwrap_or(place);
+                            captured_vars.iter().any(|(n, _)| n.as_ref() == root)
+                        })
+                        .collect();
+                    if !assigned.is_empty() {
+                        self.mono
+                            .closures_that_assign_captures
+                            .insert(struct_name.clone().into(), assigned);
+                    }
                 }
 
                 if !self.speculating {

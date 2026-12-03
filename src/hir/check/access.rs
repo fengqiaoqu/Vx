@@ -1844,10 +1844,17 @@ impl<'a> TypeChecker<'a> {
                 let lhs = std::mem::replace(&mut self.checking_assign_lhs, false);
                 let errors_before_index = self.errors.inner.len();
                 let moved_before_index = self.moved_marks_before_arguments(used_place.as_ref());
+                let assigned_before_index = self.assigned_places_before_arguments();
                 self.check_expr_type(idx);
                 self.refuse_a_move_of_the_receiver(
                     used_place.as_ref(),
                     moved_before_index,
+                    errors_before_index,
+                    true,
+                );
+                self.refuse_an_assignment_of_the_receiver(
+                    used_place.as_ref(),
+                    assigned_before_index,
                     errors_before_index,
                     true,
                 );
@@ -2943,6 +2950,96 @@ impl<'a> TypeChecker<'a> {
         };
         self.errors.error_with_code(
             crate::diagnostic::DiagnosticCode::E4007,
+            message,
+            Some(crate::diagnostic::SourceSpan::from_ast_span(at)),
+        );
+    }
+
+    /// Places already assigned before the arguments of a call, or the index of a tensor, run.
+    pub(crate) fn assigned_places_before_arguments(
+        &self,
+    ) -> Option<std::collections::HashSet<String>> {
+        if self.speculating {
+            return None;
+        }
+        Some(self.assigned_places.clone())
+    }
+
+    /// Record that `lhs` is assigned, so a later call can see that an argument assigned its
+    /// receiver. Call it from the assignment check, with the place as written.
+    pub(crate) fn record_assignment(&mut self, lhs: &Expr) {
+        if self.speculating {
+            return;
+        }
+        let Some((root, path)) = Self::extract_base_and_path(lhs) else {
+            return;
+        };
+        self.assigned_places.insert(Self::field_place(&root, &path));
+    }
+
+    /// Record that a call of the closure `name` assigns the places its body assigns.
+    pub(crate) fn note_assignments_from_a_called_closure(&mut self, name: &crate::symbol::Symbol) {
+        if self.speculating {
+            return;
+        }
+        if let Some(places) = self.mono.closures_that_assign_captures.get(name) {
+            let places = places.clone();
+            self.assigned_places.extend(places);
+        }
+    }
+
+    /// E4009 when an argument assigned the place that a call runs on:
+    /// `g[0].push({ g = grid(); 1 })`, or `v[ { v = one(); 0 } ]`. The call uses the place
+    /// after its arguments run, so it would use a value the assignment dropped.
+    /// `before` comes from [`Self::assigned_places_before_arguments`].
+    /// `is_index` is true for the index of a tensor or a vector, which is not a call.
+    ///
+    /// An assignment of the receiver itself, or of a value that holds it, is an error. An
+    /// assignment of a part of the receiver, `v[0] = 2` in `v.push(..)`, is not: it does not
+    /// drop the value the call uses.
+    pub(crate) fn refuse_an_assignment_of_the_receiver(
+        &mut self,
+        receiver: Option<&(String, Vec<String>, crate::syntax::Span)>,
+        before: Option<std::collections::HashSet<String>>,
+        errors_before: usize,
+        is_index: bool,
+    ) {
+        let (Some((root, path, at)), Some(was)) = (receiver, before) else {
+            return;
+        };
+        if self.speculating || self.borrow.skip_borrow_check {
+            return;
+        }
+        let whole = Self::field_place(root, path);
+        let Some(assigned) = self
+            .assigned_places
+            .iter()
+            .find(|m| !was.contains(*m) && (**m == whole || whole.starts_with(&format!("{m}."))))
+            .cloned()
+        else {
+            return;
+        };
+        let shown = crate::hir::places::display_dotted(&assigned);
+        let named = [format!("`{shown}`"), format!(": {shown}")];
+        let reported = self.errors.inner[errors_before..].iter().any(|d| {
+            matches!(d.code, Some(crate::diagnostic::DiagnosticCode::E4009))
+                && named.iter().any(|n| d.message.contains(n.as_str()))
+        });
+        if reported {
+            return;
+        }
+        let what = crate::hir::places::display_place(root, path);
+        let message = if is_index {
+            format!(
+                "`{shown}` is assigned by the index into `{what}`, and the index uses `{what}`                  after the assignment"
+            )
+        } else {
+            format!(
+                "`{shown}` is assigned by an argument of a call on `{what}`, and the call uses                  `{what}` after the assignment"
+            )
+        };
+        self.errors.error_with_code(
+            crate::diagnostic::DiagnosticCode::E4009,
             message,
             Some(crate::diagnostic::SourceSpan::from_ast_span(at)),
         );
